@@ -182,6 +182,8 @@ it.runIf(process.platform !== "win32")(
     await mkdir(`names-source/${directoryName}`);
     await writeLocal(`names-source/${fileName}`, "top-level bytes");
     await writeLocal(`names-source/${directoryName}/${nestedName}`, "nested bytes");
+    const symlinkName = "zlink";
+    await link(`names-source/${fileName}`, `names-source/${symlinkName}`);
 
     const listing = (await rpc(socket, "fs/readDirectory", {
       path: "file:///workspace/names-source",
@@ -190,7 +192,12 @@ it.runIf(process.platform !== "win32")(
     expect.soft(listing.entries.toSorted((a, b) => a.fileName.localeCompare(b.fileName))).toEqual([
       { fileName: directoryName, isDirectory: true, isFile: false },
       { fileName, isDirectory: false, isFile: true },
+      { fileName: symlinkName, isDirectory: false, isFile: false },
     ]);
+    await expect(copy("names-copy-link", "names-source")).rejects.toThrow(
+      "Cannot copy unsupported filesystem entry",
+    );
+    await fs.unlink(local("names-source", symlinkName));
 
     await expect(copy("names-copy", "names-source")).resolves.toEqual({});
     expect((await fs.readdir(local("names-copy"))).toSorted()).toEqual(

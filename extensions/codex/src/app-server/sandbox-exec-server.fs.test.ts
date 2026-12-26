@@ -261,6 +261,110 @@ describe("OpenClaw Codex sandbox exec-server filesystem", () => {
     expect(readFile).not.toHaveBeenCalled();
   });
 
+  it("denies a bridge-resolved directory listing before entries leave", async () => {
+    const runShellCommand = vi.fn(async () => ({
+      stdout: Buffer.from("fsecret.txt\0"),
+      stderr: Buffer.alloc(0),
+      code: 0,
+    }));
+    const readDirectory = vi.fn(async () => []);
+    const socket = await connect({
+      readDirectory,
+      runShellCommand,
+      resolveReadPolicyPath: async () => "/workspace/private",
+    });
+    const policy = makeWorkspacePolicy({ type: "path", path: "file:///workspace/private" });
+    await expect(
+      fileRpc(socket, "readDirectory", "allowed.txt", { sandbox: policy }),
+    ).rejects.toThrow("Codex fs sandbox denied read access");
+    expect(readDirectory).not.toHaveBeenCalled();
+    expect(runShellCommand).not.toHaveBeenCalled();
+  });
+
+  it("lists entries through the canonical read path and bridge", async () => {
+    const readDirectory = vi.fn(async () => [
+      { name: "visible.txt", isDirectory: false, isFile: true },
+      { name: "nested", isDirectory: true, isFile: false },
+    ]);
+    const socket = await connect({
+      readDirectory,
+      resolveReadPolicyPath: async () => "/workspace/public/canonical",
+    });
+    const policy = makeWorkspacePolicy({ type: "path", path: "file:///workspace/public" }, "read");
+    await expect(fileRpc(socket, "readDirectory", "alias", { sandbox: policy })).resolves.toEqual({
+      entries: [
+        { fileName: "visible.txt", isDirectory: false, isFile: true },
+        { fileName: "nested", isDirectory: true, isFile: false },
+      ],
+    });
+    expect(readDirectory).toHaveBeenCalledWith({
+      filePath: "/workspace/alias",
+      expectedPolicyPath: "/workspace/public/canonical",
+    });
+  });
+
+  it("lists legacy bridge directories through the canonical read path", async () => {
+    const runShellCommand = vi.fn(async () => ({
+      stdout: Buffer.from("fvisible.txt\0"),
+      stderr: Buffer.alloc(0),
+      code: 0,
+    }));
+    const socket = await connect({
+      runShellCommand,
+      resolveReadPolicyPath: async () => "/workspace/public/canonical",
+    });
+    const policy = makeWorkspacePolicy({ type: "path", path: "file:///workspace/public" }, "read");
+    await expect(fileRpc(socket, "readDirectory", "alias", { sandbox: policy })).resolves.toEqual({
+      entries: [{ fileName: "visible.txt", isDirectory: false, isFile: true }],
+    });
+    expect(runShellCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ args: ["/workspace/public/canonical"] }),
+    );
+  });
+
+  it("falls back to shell listing when the bridge lacks Python", async () => {
+    const runShellCommand = vi.fn(async () => ({
+      stdout: Buffer.from("fvisible.txt\0"),
+      stderr: Buffer.alloc(0),
+      code: 0,
+    }));
+    const readDirectory = vi.fn(async () => {
+      throw new Error("sandbox pinned mutation helper requires python3 or python");
+    });
+    const socket = await connect({
+      readDirectory,
+      runShellCommand,
+      resolveReadPolicyPath: async () => "/workspace/public/canonical",
+    });
+    const policy = makeWorkspacePolicy({ type: "path", path: "file:///workspace/public" }, "read");
+    await expect(fileRpc(socket, "readDirectory", "alias", { sandbox: policy })).resolves.toEqual({
+      entries: [{ fileName: "visible.txt", isDirectory: false, isFile: true }],
+    });
+    expect(runShellCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ args: ["/workspace/public/canonical"] }),
+    );
+  });
+
+  it("denies recursive copy listings through denied canonical sources", async () => {
+    const mkdirp = vi.fn(async () => undefined);
+    const runShellCommand = vi.fn(async () => ({
+      stdout: Buffer.from("fsecret.txt\0"),
+      stderr: Buffer.alloc(0),
+      code: 0,
+    }));
+    const socket = await connect({
+      mkdirp,
+      runShellCommand,
+      resolveReadPolicyPath: async ({ filePath }) =>
+        filePath === "/workspace/alias-dir" ? "/workspace/private" : filePath,
+    });
+    const policy = makeWorkspacePolicy({ type: "path", path: "file:///workspace/private" });
+    await expect(
+      copy(socket, "alias-dir", "dest", { recursive: true, sandbox: policy }),
+    ).rejects.toThrow("Codex fs sandbox denied read access");
+    expect(runShellCommand).not.toHaveBeenCalled();
+  });
+
   it("ignores non-granting Codex fs sandbox special entries", async () => {
     const writeFile = vi.fn(async () => undefined);
     const socket = await connect({ writeFile });

@@ -22,6 +22,7 @@ export function createSandboxContext(overrides: {
   runShellCommand?: Backend["runShellCommand"];
   copyFile?: FsBridge["copyFile"];
   mkdirp?: FsBridge["mkdirp"];
+  readDirectory?: FsBridge["readDirectory"];
   readFile?: FsBridge["readFile"];
   remove?: FsBridge["remove"];
   resolvePinnedMutationTarget?: FsBridge["resolvePinnedMutationTarget"];
@@ -66,6 +67,7 @@ export function createSandboxContext(overrides: {
         containerPath: filePath,
       }),
       copyFile: overrides.copyFile ?? (async () => undefined),
+      readDirectory: overrides.readDirectory,
       readFile: overrides.readFile ?? (async () => Buffer.alloc(0)),
       writeFile: overrides.writeFile ?? (async () => undefined),
       mkdirp: overrides.mkdirp ?? (async () => undefined),

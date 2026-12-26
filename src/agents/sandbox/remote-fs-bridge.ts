@@ -106,6 +106,24 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
     return canonicalPath;
   }
 
+  async resolveReadPolicyPath(
+    params: Parameters<NonNullable<SandboxFsBridge["resolveReadPolicyPath"]>>[0],
+  ): Promise<string> {
+    const target = this.resolveTarget(params);
+    const { logicalPath } = await this.resolveCanonicalPath({
+      containerPath: target.containerPath,
+      mountRootPath: target.mountRootPath,
+      action: "authorize file reads",
+      signal: params.signal,
+    });
+    if (!resolveRemoteMountByContainerPath(this.getMounts(), logicalPath)) {
+      throw new Error(
+        `Sandbox path escapes allowed mounts; cannot authorize file reads: ${target.containerPath}`,
+      );
+    }
+    return logicalPath;
+  }
+
   async readFile(params: Parameters<SandboxFsBridge["readFile"]>[0]): Promise<Buffer> {
     return (await this.readFileWithSource(params)).data;
   }
@@ -174,8 +192,23 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
     params: Parameters<NonNullable<SandboxFsBridge["readDirectory"]>>[0],
   ): Promise<DirectoryEntry[]> {
     const target = this.resolveTarget(params);
+    const canonical = await this.resolveCanonicalPath({
+      containerPath: target.containerPath,
+      mountRootPath: target.mountRootPath,
+      action: "list directories",
+      signal: params.signal,
+    });
+    if (
+      params.expectedPolicyPath !== undefined &&
+      canonical.logicalPath !== normalizeContainerPath(params.expectedPolicyPath)
+    ) {
+      throw new Error(
+        `Sandbox path changed after authorization; cannot list directories: ${target.containerPath}`,
+      );
+    }
     const pinned = await this.resolvePinnedTarget(target, "list directories", params.signal, {
       directory: true,
+      pinnedPath: canonical.canonicalPath,
     });
     const result = await this.runMutation({
       args: buildPinnedMutationArgs({
@@ -184,6 +217,10 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
       }),
       signal: params.signal,
     });
+    if (result.code !== 0) {
+      const stderr = result.stderr.toString("utf8").trim();
+      throw new Error(stderr || `sandbox directory listing failed with code ${result.code}`);
+    }
     return omitOpenClawIdKeys(
       path.posix.join(pinned.mountRootPath, pinned.relativeParentPath),
       parseDirectoryEntries(result.stdout.toString("utf8")),

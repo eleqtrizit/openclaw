@@ -148,6 +148,12 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
       "list directories",
       params.signal,
     );
+    await this.pathGuard.assertCanonicalReadTargetPolicyPath(
+      target,
+      canonicalHostPath,
+      params.expectedPolicyPath,
+      "list directories",
+    );
     const result = await this.runCheckedCommand({
       ...buildPinnedMutationPlan({
         kind: "readdir",
@@ -156,6 +162,10 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
       }),
       signal: params.signal,
     });
+    if (result.code !== 0) {
+      const stderr = result.stderr.toString("utf8").trim();
+      throw new Error(stderr || `sandbox directory listing failed with code ${result.code}`);
+    }
     return omitOpenClawIdKeys(
       canonicalHostPath,
       parseDirectoryEntries(result.stdout.toString("utf8")),

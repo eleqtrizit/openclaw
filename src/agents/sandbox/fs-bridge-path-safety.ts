@@ -200,6 +200,26 @@ export class SandboxFsPathGuard {
     );
   }
 
+  async assertCanonicalReadTargetPolicyPath(
+    target: SandboxResolvedFsPath,
+    canonicalHostPath: string,
+    expectedPolicyPath: string | undefined,
+    action: string,
+  ): Promise<void> {
+    if (expectedPolicyPath === undefined) {
+      return;
+    }
+    const policyPath = this.policyPathForCanonicalHostIdentity(
+      target,
+      await resolveIdentityPathViaExistingAncestor(canonicalHostPath),
+    );
+    if (policyPath !== normalizeContainerPathCore(expectedPolicyPath)) {
+      throw new Error(
+        `Sandbox path changed after authorization; cannot ${action}: ${target.containerPath}`,
+      );
+    }
+  }
+
   private policyPathForCanonicalHostIdentity(
     target: SandboxResolvedFsPath,
     observedPath: string,

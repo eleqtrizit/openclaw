@@ -93,6 +93,14 @@ async function authorizePhysicalReadPath(
   return { expectedPolicyPath };
 }
 
+function isMissingSandboxPythonError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (/requires python3 or python/u.test(error.message) ||
+      /python3?.*not found/iu.test(error.message))
+  );
+}
+
 function assertSandboxFileReadWithinLimit(stat: SandboxFsStat): void {
   if (stat.type === "file" && stat.size > CODEX_SANDBOX_EXEC_SERVER_MAX_READ_FILE_BYTES) {
     throw new Error(
@@ -501,8 +509,31 @@ export class CodexSandboxExecSession {
     fsSandboxPolicy: ResolvedFsSandboxPolicy | undefined,
   ): Promise<DirectoryEntry[]> {
     assertResolvedFsSandboxAccess(fsSandboxPolicy, [{ path: filePath, access: "read" }]);
-    const resolved = this.execServer.fsBridge.resolvePath({
-      filePath,
+    const fsBridge = this.execServer.fsBridge;
+    const readPolicy = await authorizePhysicalReadPath(fsBridge, fsSandboxPolicy, filePath);
+    const listingPath = readPolicy.expectedPolicyPath ?? filePath;
+    let bridgeEntries: Awaited<ReturnType<NonNullable<typeof fsBridge.readDirectory>>> | undefined;
+    try {
+      bridgeEntries = await fsBridge.readDirectory?.({
+        filePath,
+        ...(readPolicy.expectedPolicyPath !== undefined
+          ? { expectedPolicyPath: readPolicy.expectedPolicyPath }
+          : {}),
+      });
+    } catch (error) {
+      if (!isMissingSandboxPythonError(error)) {
+        throw error;
+      }
+    }
+    if (bridgeEntries) {
+      return bridgeEntries.map((entry) => ({
+        fileName: entry.name,
+        isDirectory: entry.isDirectory,
+        isFile: entry.isFile ?? !entry.isDirectory,
+      }));
+    }
+    const resolved = fsBridge.resolvePath({
+      filePath: listingPath,
     });
     if (!resolved) {
       throw new Error(`Cannot resolve sandbox path: ${filePath}`);

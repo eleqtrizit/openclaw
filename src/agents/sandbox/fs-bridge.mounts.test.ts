@@ -63,7 +63,12 @@ describe("sandbox effective filesystem mounts", () => {
               )
             : run(args, options),
         );
-        await expect(bridge.readDirectory!({ filePath: "alias" })).resolves.toEqual([ordinary]);
+        await expect(
+          bridge.readDirectory!({ filePath: "alias", expectedPolicyPath: "/workspace/cache" }),
+        ).resolves.toEqual([ordinary]);
+        await expect(
+          bridge.readDirectory!({ filePath: "alias", expectedPolicyPath: "/workspace/visible" }),
+        ).rejects.toThrow("changed after authorization");
       });
     },
   );
